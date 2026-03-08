@@ -290,6 +290,8 @@ int main()
 
     // create fallback program (used if file shader fails)
     fallbackProgram = compileProgram(simpleVertex, simpleFragment);
+    // Force using fallback program to avoid file-based shader issues during debugging
+    shader.ID = 0;
 
     while(!glfwWindowShouldClose(window))
     {
