@@ -9,6 +9,8 @@
 #include "shader.h"
 #include "basic_camera.h"
 
+#include <filesystem>
+
 #include "../Objects/bus.h"
 #include "../Objects/road.h"
 #include "../Objects/busStop.h"
@@ -56,14 +58,39 @@ GLuint fallbackProgram = 0;
 
 static GLuint compileProgram(const char* vsSrc, const char* fsSrc){
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
-    glShaderSource(vs,1,&vsSrc,nullptr); glCompileShader(vs);
-    GLint ok; glGetShaderiv(vs, GL_COMPILE_STATUS, &ok); if(!ok){ char buf[1024]; glGetShaderInfoLog(vs,1024,nullptr,buf); std::cerr<<"VS compile: "<<buf<<"\n"; }
+    glShaderSource(vs,1,&vsSrc,nullptr);
+    glCompileShader(vs);
+    GLint ok = GL_FALSE;
+    glGetShaderiv(vs, GL_COMPILE_STATUS, &ok);
+    if(!ok){
+        char buf[4096]; glGetShaderInfoLog(vs,4096,nullptr,buf);
+        std::cerr<<"VS compile error:\n"<<buf<<"\n";
+        glDeleteShader(vs);
+        return 0;
+    }
+
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
-    glShaderSource(fs,1,&fsSrc,nullptr); glCompileShader(fs);
-    glGetShaderiv(fs, GL_COMPILE_STATUS, &ok); if(!ok){ char buf[1024]; glGetShaderInfoLog(fs,1024,nullptr,buf); std::cerr<<"FS compile: "<<buf<<"\n"; }
+    glShaderSource(fs,1,&fsSrc,nullptr);
+    glCompileShader(fs);
+    glGetShaderiv(fs, GL_COMPILE_STATUS, &ok);
+    if(!ok){
+        char buf[4096]; glGetShaderInfoLog(fs,4096,nullptr,buf);
+        std::cerr<<"FS compile error:\n"<<buf<<"\n";
+        glDeleteShader(vs); glDeleteShader(fs);
+        return 0;
+    }
+
     GLuint p = glCreateProgram(); glAttachShader(p,vs); glAttachShader(p,fs); glLinkProgram(p);
-    glGetProgramiv(p, GL_LINK_STATUS, &ok); if(!ok){ char buf[1024]; glGetProgramInfoLog(p,1024,nullptr,buf); std::cerr<<"Program link: "<<buf<<"\n"; }
-    glDeleteShader(vs); glDeleteShader(fs); return p;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if(!ok){
+        char buf[4096]; glGetProgramInfoLog(p,4096,nullptr,buf);
+        std::cerr<<"PROGRAM link error:\n"<<buf<<"\n";
+        glDeleteShader(vs); glDeleteShader(fs); glDeleteProgram(p);
+        return 0;
+    }
+
+    glDeleteShader(vs); glDeleteShader(fs);
+    return p;
 }
 
 void drawCube(Shader &shader,unsigned int VAO,
@@ -215,9 +242,12 @@ int main()
 
     glEnable(GL_DEPTH_TEST);
 
+    // debug: show current working directory
+    std::cerr << "[MAIN DEBUG] CWD=" << std::filesystem::current_path() << std::endl;
     // shaders are located in the Final_Project root; when binary runs from build/, use ../ paths
     // try file-based Shader first (keeps compatibility); if it fails we'll use fallback
-    Shader shader("../vertexShader.vs","../fragmentShader.fs");
+    std::cerr << "[MAIN DEBUG] Skipping file-based Shader; using fallback only.\n";
+    Shader shader; // default, ID=0 -> use current program (fallbackProgram)
 
     float vertices[] = {
     // positions          // normals
@@ -290,6 +320,10 @@ int main()
 
     // create fallback program (used if file shader fails)
     fallbackProgram = compileProgram(simpleVertex, simpleFragment);
+    if(fallbackProgram == 0){
+        std::cerr << "FATAL: fallback shader program failed to compile/link. Exiting.\n";
+        return -1;
+    }
     // Force using fallback program to avoid file-based shader issues during debugging
     shader.ID = 0;
 

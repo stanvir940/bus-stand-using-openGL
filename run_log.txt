@@ -1,0 +1,6 @@
+ERROR::SHADER::FILE_NOT_SUCCESSFULLY_READ: ios_base::clear: unspecified iostream_category error
+ERROR::PROGRAM_LINKING_ERROR of type: PROGRAM
+ERROR: Compiled vertex shader was corrupt.
+ERROR: Compiled fragment shader was corrupt.
+
+ -- --------------------------------------------------- -- 

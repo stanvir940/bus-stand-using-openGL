@@ -21,6 +21,8 @@ class Shader
 {
 public:
     unsigned int ID;
+    // default constructor: create empty shader (ID=0) to indicate using current program
+    Shader() { ID = 0; }
     // constructor generates the shader on the fly
     // ------------------------------------------------------------------------
     Shader(const char* vertexPath, const char* fragmentPath)
@@ -69,38 +71,45 @@ public:
     )GLSL";
         const char* vShaderCode = vertexCode.c_str();
         const char* fShaderCode = fragmentCode.c_str();
-        // debug: report shader sizes
-        std::cout << "Vertex shader size: " << vertexCode.size() << "  Fragment shader size: " << fragmentCode.size() << std::endl;
-        if(vertexCode.size() < 10) std::cout << "Vertex shader content (short): '" << vertexCode << "'\n";
-        if(fragmentCode.size() < 10) std::cout << "Fragment shader content (short): '" << fragmentCode << "'\n";
+        // debug: report shader sizes and snippets
+        std::cerr << "[SHADER DEBUG] Vertex shader size: " << vertexCode.size() << "\n";
+        std::cerr << "[SHADER DEBUG] Fragment shader size: " << fragmentCode.size() << "\n";
+        std::cerr << "[SHADER DEBUG] Vertex shader (first 512 chars):\n" << vertexCode.substr(0,512) << "\n---\n";
+        std::cerr << "[SHADER DEBUG] Fragment shader (first 512 chars):\n" << fragmentCode.substr(0,512) << "\n---\n";
 
         // 2. compile shaders with explicit error checking; set ID=0 on failure
         unsigned int vertex = 0, fragment = 0;
         bool compileOk = true;
 
         vertex = glCreateShader(GL_VERTEX_SHADER);
+        std::cerr << "[SHADER DEBUG] Compiling vertex shader...\n";
         glShaderSource(vertex, 1, &vShaderCode, NULL);
         glCompileShader(vertex);
         {
             GLint success = 0;
             glGetShaderiv(vertex, GL_COMPILE_STATUS, &success);
             if (!success) {
-                char infoLog[1024]; glGetShaderInfoLog(vertex, 1024, NULL, infoLog);
-                std::cout << "ERROR::SHADER_COMPILATION_ERROR of type: VERTEX\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
+                char infoLog[4096]; glGetShaderInfoLog(vertex, 4096, NULL, infoLog);
+                std::cerr << "ERROR::SHADER_COMPILATION_ERROR of type: VERTEX\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
                 compileOk = false;
+            } else {
+                std::cerr << "[SHADER DEBUG] Vertex shader compiled OK.\n";
             }
         }
 
         fragment = glCreateShader(GL_FRAGMENT_SHADER);
+        std::cerr << "[SHADER DEBUG] Compiling fragment shader...\n";
         glShaderSource(fragment, 1, &fShaderCode, NULL);
         glCompileShader(fragment);
         {
             GLint success = 0;
             glGetShaderiv(fragment, GL_COMPILE_STATUS, &success);
             if (!success) {
-                char infoLog[1024]; glGetShaderInfoLog(fragment, 1024, NULL, infoLog);
-                std::cout << "ERROR::SHADER_COMPILATION_ERROR of type: FRAGMENT\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
+                char infoLog[4096]; glGetShaderInfoLog(fragment, 4096, NULL, infoLog);
+                std::cerr << "ERROR::SHADER_COMPILATION_ERROR of type: FRAGMENT\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
                 compileOk = false;
+            } else {
+                std::cerr << "[SHADER DEBUG] Fragment shader compiled OK.\n";
             }
         }
 
@@ -120,13 +129,15 @@ public:
             GLint success = 0;
             glGetProgramiv(ID, GL_LINK_STATUS, &success);
             if (!success) {
-                char infoLog[1024]; glGetProgramInfoLog(ID, 1024, NULL, infoLog);
-                std::cout << "ERROR::PROGRAM_LINKING_ERROR of type: PROGRAM\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
+                char infoLog[4096]; glGetProgramInfoLog(ID, 4096, NULL, infoLog);
+                std::cerr << "ERROR::PROGRAM_LINKING_ERROR of type: PROGRAM\n" << infoLog << "\n -- --------------------------------------------------- -- " << std::endl;
                 glDeleteShader(vertex);
                 glDeleteShader(fragment);
                 glDeleteProgram(ID);
                 ID = 0;
                 return;
+            } else {
+                std::cerr << "[SHADER DEBUG] Program linked OK.\n";
             }
         }
 

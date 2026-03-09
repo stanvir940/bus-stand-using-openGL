@@ -20,6 +20,7 @@ class Shader
 {
 public:
     unsigned int ID;
+    Shader() { ID = 0; }
     // constructor generates the shader on the fly
     // ------------------------------------------------------------------------
     Shader(const char* vertexPath, const char* fragmentPath)
@@ -87,59 +88,71 @@ public:
     // ------------------------------------------------------------------------
     void setBool(const std::string& name, bool value) const
     {
-        glUniform1i(glGetUniformLocation(ID, name.c_str()), (int)value);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform1i(glGetUniformLocation(prog, name.c_str()), (int)value);
     }
     // ------------------------------------------------------------------------
     void setInt(const std::string& name, int value) const
     {
-        glUniform1i(glGetUniformLocation(ID, name.c_str()), value);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform1i(glGetUniformLocation(prog, name.c_str()), value);
     }
     // ------------------------------------------------------------------------
     void setFloat(const std::string& name, float value) const
     {
-        glUniform1f(glGetUniformLocation(ID, name.c_str()), value);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform1f(glGetUniformLocation(prog, name.c_str()), value);
     }
     // ------------------------------------------------------------------------
     void setVec2(const std::string& name, const glm::vec2& value) const
     {
-        glUniform2fv(glGetUniformLocation(ID, name.c_str()), 1, &value[0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform2fv(glGetUniformLocation(prog, name.c_str()), 1, &value[0]);
     }
     void setVec2(const std::string& name, float x, float y) const
     {
-        glUniform2f(glGetUniformLocation(ID, name.c_str()), x, y);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform2f(glGetUniformLocation(prog, name.c_str()), x, y);
     }
     // ------------------------------------------------------------------------
     void setVec3(const std::string& name, const glm::vec3& value) const
     {
-        glUniform3fv(glGetUniformLocation(ID, name.c_str()), 1, &value[0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform3fv(glGetUniformLocation(prog, name.c_str()), 1, &value[0]);
     }
     void setVec3(const std::string& name, float x, float y, float z) const
     {
-        glUniform3f(glGetUniformLocation(ID, name.c_str()), x, y, z);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform3f(glGetUniformLocation(prog, name.c_str()), x, y, z);
     }
     // ------------------------------------------------------------------------
     void setVec4(const std::string& name, const glm::vec4& value) const
     {
-        glUniform4fv(glGetUniformLocation(ID, name.c_str()), 1, &value[0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform4fv(glGetUniformLocation(prog, name.c_str()), 1, &value[0]);
     }
     void setVec4(const std::string& name, float x, float y, float z, float w) const
     {
-        glUniform4f(glGetUniformLocation(ID, name.c_str()), x, y, z, w);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniform4f(glGetUniformLocation(prog, name.c_str()), x, y, z, w);
     }
     // ------------------------------------------------------------------------
     void setMat2(const std::string& name, const glm::mat2& mat) const
     {
-        glUniformMatrix2fv(glGetUniformLocation(ID, name.c_str()), 1, GL_FALSE, &mat[0][0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniformMatrix2fv(glGetUniformLocation(prog, name.c_str()), 1, GL_FALSE, &mat[0][0]);
     }
     // ------------------------------------------------------------------------
     void setMat3(const std::string& name, const glm::mat3& mat) const
     {
-        glUniformMatrix3fv(glGetUniformLocation(ID, name.c_str()), 1, GL_FALSE, &mat[0][0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniformMatrix3fv(glGetUniformLocation(prog, name.c_str()), 1, GL_FALSE, &mat[0][0]);
     }
     // ------------------------------------------------------------------------
     void setMat4(const std::string& name, const glm::mat4& mat) const
     {
-        glUniformMatrix4fv(glGetUniformLocation(ID, name.c_str()), 1, GL_FALSE, &mat[0][0]);
+        GLuint prog = (ID != 0) ? ID : (GLuint)({ GLint _p=0; glGetIntegerv(GL_CURRENT_PROGRAM,&_p); _p; });
+        glUniformMatrix4fv(glGetUniformLocation(prog, name.c_str()), 1, GL_FALSE, &mat[0][0]);
     }
 
 private:
