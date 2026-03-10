@@ -8,6 +8,7 @@
 
 #include "shader.h"
 #include "basic_camera.h"
+#include "terrain_heightmap.h"
 
 #include <filesystem>
 
@@ -40,7 +41,7 @@ float fov = 45.0f;
 void processInput(GLFWwindow* window, float dt);
 
 // fallback simple shader sources (used if file-based shader fails)
-const char* simpleVertex = R"GLSL(#version 330 core
+const char* simpleVertex = R"GLSL(#version 410 core
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec3 aColor;
@@ -49,7 +50,7 @@ out vec4 vertexColor; out vec3 Normal;
 void main(){ vertexColor = vec4(aColor,1.0); Normal = aNormal; gl_Position = projection * view * model * vec4(aPos,1.0); }
 )GLSL";
 
-const char* simpleFragment = R"GLSL(#version 330 core
+const char* simpleFragment = R"GLSL(#version 410 core
 in vec4 vertexColor; in vec3 Normal; out vec4 FragColor; uniform vec3 objectColor;
 void main(){ vec3 n = normalize(Normal); vec3 light = normalize(vec3(0.5,1.0,0.3)); float diff = max(dot(n, light), 0.0); vec3 col = objectColor * vertexColor.rgb; vec3 color = (0.2 + 0.8*diff) * col; FragColor = vec4(color,1.0); }
 )GLSL";
@@ -231,11 +232,16 @@ int main()
 {
     glfwInit();
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
     glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
 
     GLFWwindow* window = glfwCreateWindow(SCR_WIDTH,SCR_HEIGHT,"Bus Stand Scene",NULL,NULL);
+    if (!window) {
+        std::cerr << "Failed to create GLFW window\n";
+        glfwTerminate();
+        return -1;
+    }
     glfwMakeContextCurrent(window);
 
     gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
@@ -327,6 +333,15 @@ int main()
     // Force using fallback program to avoid file-based shader issues during debugging
     shader.ID = 0;
 
+    // for heightmap terrain (not used in final scene but left here for reference/debugging)
+    HeightMapTerrain terrain("public/terrain1.png");
+
+    float busStopX = 0.0f;
+    float busStopZ = 0.0f;
+
+    float benchX = 0.0f;
+    float benchZ = -2.0f;
+
     while(!glfwWindowShouldClose(window))
     {
         float current = glfwGetTime();
@@ -363,28 +378,41 @@ int main()
         loc = glGetUniformLocation(prog, "projection"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(projection));
         loc = glGetUniformLocation(prog, "view"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(view));
 
-        // pass program into draw helpers by setting it active and letting drawCube use uniform locations
-        drawRoad(shader,VAO);
-        drawBusStop(shader,VAO);
-        drawGrassField(shader,VAO);
 
-        for(int i=-60;i<60;i+=20)
+        // draw the terrain heightmap (not used in final scene but left here for reference/debugging)
         {
-            drawBuilding(shader,VAO,{i,0,-50});
+            glm::mat4 model = glm::mat4(1.0f);
+            GLint loc = glGetUniformLocation(prog, "model"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(model));
+            loc = glGetUniformLocation(prog, "objectColor"); if(loc>=0) glUniform3fv(loc,1,glm::value_ptr(glm::vec3(0.2f,0.8f,0.2f)));
+            terrain.draw();
         }
+        // pass program into draw helpers by setting it active and letting drawCube use uniform locations
+        // drawRoad(shader,VAO);
+        // drawBusStop(shader,VAO);
+        float busStopY = terrain.getHeight(busStopX, busStopZ);
+        drawBusStop(shader, VAO, {busStopX, busStopY, busStopZ});
+        // drawGrassField(shader,VAO);
 
-        drawLake(shader,VAO);
+        // for(int i=-60;i<60;i+=20)
+        // {
+        //     drawBuilding(shader,VAO,{i,0,-50});
+        // }
 
-        drawPaddyField(shader,VAO);
+        // drawLake(shader,VAO);
+
+        // drawPaddyField(shader,VAO);
 
         
-        drawBench(shader,VAO,{0,0,-2});
+        float benchY = terrain.getHeight(benchX, benchZ);
+        drawBench(shader, VAO, {benchX, benchY, benchZ});
 
-        drawBus(shader,VAO,{busPosition,0,busZ});
+        float busY = terrain.getHeight(busPosition, busZ);
+        drawBus(shader, VAO, {busPosition, busY, busZ});
 
         for(int i=-100;i<100;i+=10)
         {
-                drawTree(shader,VAO,{i,0,-30},5,2.0);
+            float treeY = terrain.getHeight(i, -30);
+            drawTree(shader, VAO, {i, treeY, -30}, 5, 2.0);
         }
 
         glfwSwapBuffers(window);
