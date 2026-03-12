@@ -23,9 +23,10 @@ public:
     float gridSize = 1.0f;
     unsigned char* heightData; 
 
-    std::vector<float> vertices;
+    std::vector<float> vertices;  // includes pos, normal, texcoord
     std::vector<unsigned int> indices;
     std::vector<float> heights;
+    GLuint diffuseTexture = 0;  // ground texture
 
     HeightMapTerrain(const char* path)
     {
@@ -90,6 +91,12 @@ public:
                 vertices.push_back(normal.x);
                 vertices.push_back(normal.y);
                 vertices.push_back(normal.z);
+                
+                // texture coordinates (UV tiling)
+                float u = (float)x / (float)width;
+                float v = (float)z / (float)height;
+                vertices.push_back(u * 8.0f);    // 8x tiling for detail
+                vertices.push_back(v * 8.0f);
             }
         }
 
@@ -157,8 +164,12 @@ public:
         glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)0);
         glEnableVertexAttribArray(0);
 
-        glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)(3*sizeof(float)));
+        glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(3*sizeof(float)));
         glEnableVertexAttribArray(1);
+        
+        // texture coordinates
+        glVertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(6*sizeof(float)));
+        glEnableVertexAttribArray(3);
 
         // set color to green for terrain
         glVertexAttrib3f(2, 0.2f, 0.8f, 0.2f);
@@ -166,9 +177,17 @@ public:
         glBindVertexArray(0);
     }
 
+    void setDiffuseTexture(GLuint tex) { diffuseTexture = tex; }
+    
     void draw()
     {
         glBindVertexArray(VAO);
+        
+        // bind texture if available
+        if(diffuseTexture != 0) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, diffuseTexture);
+        }
 
         glDrawElements(GL_TRIANGLES,
                        indices.size(),

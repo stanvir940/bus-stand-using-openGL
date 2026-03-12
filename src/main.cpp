@@ -26,6 +26,9 @@ const unsigned int SCR_HEIGHT = 800;
 glm::vec3 UP(0,1,0);
 BasicCamera camera(0,6,20,0,3,0,UP);
 
+// free camera movement
+bool freeCameraMode = false;
+
 float deltaTime = 0;
 float lastFrame = 0;
 
@@ -41,18 +44,38 @@ float fov = 45.0f;
 void processInput(GLFWwindow* window, float dt);
 
 // fallback simple shader sources (used if file-based shader fails)
+// shader for textured terrain
 const char* simpleVertex = R"GLSL(#version 410 core
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec3 aColor;
+layout(location=3) in vec2 aTexCoord;
 uniform mat4 model; uniform mat4 view; uniform mat4 projection;
-out vec4 vertexColor; out vec3 Normal;
-void main(){ vertexColor = vec4(aColor,1.0); Normal = aNormal; gl_Position = projection * view * model * vec4(aPos,1.0); }
+out vec4 vertexColor; out vec3 Normal; out vec2 TexCoord;
+void main(){ 
+  vertexColor = vec4(aColor,1.0); 
+  Normal = aNormal; 
+  TexCoord = aTexCoord;
+  gl_Position = projection * view * model * vec4(aPos,1.0); 
+}
 )GLSL";
 
 const char* simpleFragment = R"GLSL(#version 410 core
-in vec4 vertexColor; in vec3 Normal; out vec4 FragColor; uniform vec3 objectColor;
-void main(){ vec3 n = normalize(Normal); vec3 light = normalize(vec3(0.5,1.0,0.3)); float diff = max(dot(n, light), 0.0); vec3 col = objectColor * vertexColor.rgb; vec3 color = (0.2 + 0.8*diff) * col; FragColor = vec4(color,1.0); }
+in vec4 vertexColor; in vec3 Normal; in vec2 TexCoord; 
+out vec4 FragColor; 
+uniform vec3 objectColor;
+uniform sampler2D diffuse;
+void main(){
+  vec3 n = normalize(Normal); 
+  vec3 light = normalize(vec3(0.5,1.0,0.3)); 
+  float diff = max(dot(n, light), 0.0);
+  
+  // sample texture if available
+  vec4 texColor = texture(diffuse, TexCoord);
+  vec3 col = mix(objectColor * vertexColor.rgb, texColor.rgb, 0.7); 
+  vec3 color = (0.3 + 0.7*diff) * col; 
+  FragColor = vec4(color, 1.0); 
+}
 )GLSL";
 
 GLuint fallbackProgram = 0;
@@ -225,7 +248,28 @@ void drawStreetLight(Shader& shader,unsigned int VAO, glm::vec3 pos)
              {0,0,0},{1,0.2,0.2},{1,1,0.6});
 }
 
-
+// load 2D texture from file using stb_image
+static GLuint loadTexture(const char *path)
+{
+    int width, height, nrChannels;
+    unsigned char *data = stbi_load(path, &width, &height, &nrChannels, 0);
+    if (!data) {
+        std::cerr << "Failed to load texture: " << path << "\n";
+        return 0;
+    }
+    GLuint tex;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    GLenum format = (nrChannels == 4) ? GL_RGBA : GL_RGB;
+    glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    stbi_image_free(data);
+    return tex;
+}
 
 
 int main()
@@ -335,6 +379,22 @@ int main()
 
     // for heightmap terrain (not used in final scene but left here for reference/debugging)
     HeightMapTerrain terrain("public/terrain1.png");
+    
+    // load ground texture for terrain
+    GLuint groundTexture = loadTexture("public/stonyGrass.jpg");
+    if(groundTexture != 0) {
+        terrain.setDiffuseTexture(groundTexture);
+        std::cerr << "Ground texture loaded successfully\n";
+    } else {
+        std::cerr << "Warning: ground texture not loaded, using default colors\n";
+    }
+    
+    // ensure diffuse texture sampler is bound
+    glUseProgram(fallbackProgram);
+    GLint diffuseLoc = glGetUniformLocation(fallbackProgram, "diffuse");
+    if(diffuseLoc >= 0) glUniform1i(diffuseLoc, 0);
+    glUseProgram(0);
+
 
     float busStopX = 0.0f;
     float busStopZ = 0.0f;
@@ -370,6 +430,10 @@ int main()
             float r = 20.0f;
             camera.eye = glm::vec3(busPosition + r * sin(rad), 6.0f, busZ + r * cos(rad));
             camera.lookAt = glm::vec3(busPosition, 1.0f, busZ);
+        } else if(cameraMode == 5) {
+            // top-down view
+            camera.eye = glm::vec3(busPosition, 100.0f, busZ);
+            camera.lookAt = glm::vec3(busPosition, 0.0f, busZ);
         }
 
         glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH/SCR_HEIGHT, 0.1f, 200.0f);
@@ -424,29 +488,73 @@ int main()
 
 void processInput(GLFWwindow* window, float dt)
 {
-    float speed = 10 * dt;
+    float speed = 20 * dt;
 
     if(glfwGetKey(window,GLFW_KEY_ESCAPE) == GLFW_PRESS) glfwSetWindowShouldClose(window, true);
 
-    // Bus movement: A/D or left/right, W/S or up/down
-    if(glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
-        busPosition += speed;
-    if(glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
-        busPosition -= speed;
-    if(glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
-        busZ -= speed;
-    if(glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
-        busZ += speed;
-
-    // rotate bus
-    if(glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) busYaw += 60.0f * dt;
-    if(glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) busYaw -= 60.0f * dt;
-
-    // camera mode keys
+    // camera mode keys (1‑ground static, 2‑follow bus, 3‑orbit bus, 4‑free, 5‑top-down)
     if(glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS) cameraMode = 1;
     if(glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS) cameraMode = 2;
     if(glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS) cameraMode = 3;
     if(glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS) cameraMode = 4;
+    if(glfwGetKey(window, GLFW_KEY_5) == GLFW_PRESS) cameraMode = 5;
+    
+    // quick cycle (C key)
+    static bool cWasDown = false;
+    if(glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS) {
+        if(!cWasDown) {
+            cameraMode = cameraMode % 5 + 1;
+        }
+        cWasDown = true;
+    } else {
+        cWasDown = false;
+    }
+
+    if(cameraMode == 4) {
+        // free camera mode - WASD explores terrain
+        glm::vec3 forward = glm::normalize(camera.lookAt - camera.eye);
+        glm::vec3 right = glm::normalize(glm::cross(forward, camera.V));
+        glm::vec3 up_adj = glm::normalize(glm::cross(right, forward));
+        
+        if(glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+            camera.eye += forward * speed;
+            camera.lookAt += forward * speed;
+        }
+        if(glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+            camera.eye -= forward * speed;
+            camera.lookAt -= forward * speed;
+        }
+        if(glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+            camera.eye -= right * speed;
+            camera.lookAt -= right * speed;
+        }
+        if(glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+            camera.eye += right * speed;
+            camera.lookAt += right * speed;
+        }
+        if(glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+            camera.eye += up_adj * speed;
+            camera.lookAt += up_adj * speed;
+        }
+        if(glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) {
+            camera.eye -= up_adj * speed;
+            camera.lookAt -= up_adj * speed;
+        }
+    } else {
+        // Bus movement: A/D or left/right, W/S or up/down (for other camera modes)
+        if(glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+            busPosition += speed;
+        if(glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+            busPosition -= speed;
+        if(glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+            busZ -= speed;
+        if(glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+            busZ += speed;
+    }
+
+    // rotate bus
+    if(glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) busYaw += 60.0f * dt;
+    if(glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) busYaw -= 60.0f * dt;
 
     // FOV controls
     if(glfwGetKey(window, GLFW_KEY_KP_ADD) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_EQUAL) == GLFW_PRESS) fov = glm::max(20.0f, fov - 30.0f * dt);
