@@ -19,14 +19,14 @@ public:
     int width;
     int height;
 
-    float heightScale = 10.0f;
-    float gridSize = 1.0f;
-    unsigned char* heightData; 
+    float heightScale = 25.0f;
+    float gridSize = 0.5f;
+    GLuint heightTexture = 0;  // height texture for GPU sampling
+    std::vector<float> heights; // keep for getHeight if needed
+    GLuint diffuseTexture = 0;  // ground texture
 
     std::vector<float> vertices;  // includes pos, normal, texcoord
     std::vector<unsigned int> indices;
-    std::vector<float> heights;
-    GLuint diffuseTexture = 0;  // ground texture
 
     HeightMapTerrain(const char* path)
     {
@@ -53,7 +53,6 @@ public:
         int channels;
 
         unsigned char* data = stbi_load(path,&width,&height,&channels,1);
-        // heightData = stbi_load(path,&width,&height,&channels,1);
 
         if(!data)
         {
@@ -64,39 +63,24 @@ public:
         if(width > 256) width = 256;
         if(height > 256) height = 256;
         heights.resize(width * height);
-        vertices.reserve(width * height * 6);
+
+        // load as texture
+        glGenTextures(1, &heightTexture);
+        glBindTexture(GL_TEXTURE_2D, heightTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
         for(int z=0; z<height; z++)
         {
             for(int x=0; x<width; x++)
             {
                 int index = z * width + x;
-
                 float pixel = data[index] / 255.0f;
-
                 heights[index] = pixel * heightScale;
-
-                float y = heights[index];
-
-                // center the terrain
-                float cx = (x - width / 2.0f) * gridSize;
-                float cz = (z - height / 2.0f) * gridSize;
-
-                vertices.push_back(cx);
-                vertices.push_back(y);
-                vertices.push_back(cz);
-
-                // compute normal
-                glm::vec3 normal = computeNormal(x, z);
-                vertices.push_back(normal.x);
-                vertices.push_back(normal.y);
-                vertices.push_back(normal.z);
-                
-                // texture coordinates (UV tiling)
-                float u = (float)x / (float)width;
-                float v = (float)z / (float)height;
-                vertices.push_back(u * 8.0f);    // 8x tiling for detail
-                vertices.push_back(v * 8.0f);
             }
         }
 
@@ -120,23 +104,61 @@ public:
 
     void buildMesh()
     {
-        indices.reserve((width - 1) * (height - 1) * 6);
-        for(int z=0; z<height-1; z++)
+        vertices.clear();
+        indices.clear();
+        // build a larger mesh for infinite terrain, say 4x4 tiles
+        int tiles = 4;
+        float tileSize = width * gridSize; // 256 * 1 = 256
+        float totalSize = tiles * tileSize; // 2560
+        int vertsPerTile = width;
+        int totalVertsX = tiles * (width - 1) + 1; // for seamless
+        int totalVertsZ = tiles * (height - 1) + 1;
+        
+        vertices.reserve(totalVertsX * totalVertsZ * 8); // pos3, normal3, tex2
+        indices.reserve((totalVertsX - 1) * (totalVertsZ - 1) * 6);
+        
+        for(int tz = 0; tz < totalVertsZ; tz++)
         {
-            for(int x=0; x<width-1; x++)
+            for(int tx = 0; tx < totalVertsX; tx++)
             {
-                int topLeft = z * width + x;
+                float x = (tx - totalVertsX / 2.0f) * gridSize;
+                float z = (tz - totalVertsZ / 2.0f) * gridSize;
+                float y = 0.0f; // flat, displaced in shader
+                
+                vertices.push_back(x);
+                vertices.push_back(y);
+                vertices.push_back(z);
+                
+                // normal up for now, can compute later or in shader
+                vertices.push_back(0.0f);
+                vertices.push_back(1.0f);
+                vertices.push_back(0.0f);
+                
+                // texture coordinates for heightmap tiling
+                float u = (float)tx / (float)(totalVertsX - 1) * tiles; // tile u
+                float v = 1.0f - (float)tz / (float)(totalVertsZ - 1) * tiles; // flip v
+                vertices.push_back(u);
+                vertices.push_back(v);
+            }
+        }
+        
+        // build indices
+        for(int tz = 0; tz < totalVertsZ - 1; tz++)
+        {
+            for(int tx = 0; tx < totalVertsX - 1; tx++)
+            {
+                int topLeft = tz * totalVertsX + tx;
                 int topRight = topLeft + 1;
-                int bottomLeft = (z+1) * width + x;
+                int bottomLeft = (tz + 1) * totalVertsX + tx;
                 int bottomRight = bottomLeft + 1;
-
+                
                 indices.push_back(topLeft);
-                indices.push_back(bottomLeft);
-                indices.push_back(topRight);
-
                 indices.push_back(topRight);
                 indices.push_back(bottomLeft);
+                
+                indices.push_back(topRight);
                 indices.push_back(bottomRight);
+                indices.push_back(bottomLeft);
             }
         }
     }
@@ -161,7 +183,7 @@ public:
                      &indices[0],
                      GL_STATIC_DRAW);
 
-        glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)0);
+        glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)0);
         glEnableVertexAttribArray(0);
 
         glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(3*sizeof(float)));
@@ -183,10 +205,16 @@ public:
     {
         glBindVertexArray(VAO);
         
-        // bind texture if available
+        // bind diffuse texture if available
         if(diffuseTexture != 0) {
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, diffuseTexture);
+        }
+        
+        // bind height texture
+        if(heightTexture != 0) {
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, heightTexture);
         }
 
         glDrawElements(GL_TRIANGLES,

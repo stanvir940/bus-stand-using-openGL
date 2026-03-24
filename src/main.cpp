@@ -24,7 +24,7 @@ const unsigned int SCR_WIDTH = 1200;
 const unsigned int SCR_HEIGHT = 800;
 
 glm::vec3 UP(0,1,0);
-BasicCamera camera(0,6,20,0,3,0,UP);
+BasicCamera camera(0,50,70,0,20,0,UP);
 
 // free camera movement
 bool freeCameraMode = false;
@@ -37,11 +37,19 @@ float busZ = 1.0f;
 float busYaw = 0.0f;
 
 // camera modes: 1=static, 2=follow bus, 3=orbit around bus, 4=free
-int cameraMode = 2;
+int cameraMode = 4;
 float orbitAngle = 0.0f;
-float fov = 45.0f;
+float fov = 60.0f;
 
 void processInput(GLFWwindow* window, float dt);
+
+// mouse callback for camera look
+void mouse_callback(GLFWwindow* window, double xpos, double ypos);
+bool firstMouse = true;
+float lastX = SCR_WIDTH / 2.0f;
+float lastY = SCR_HEIGHT / 2.0f;
+float yaw = -90.0f;
+float pitch = -45.0f;
 
 // fallback simple shader sources (used if file-based shader fails)
 // shader for textured terrain
@@ -51,20 +59,28 @@ layout(location=1) in vec3 aNormal;
 layout(location=2) in vec3 aColor;
 layout(location=3) in vec2 aTexCoord;
 uniform mat4 model; uniform mat4 view; uniform mat4 projection;
-out vec4 vertexColor; out vec3 Normal; out vec2 TexCoord;
+uniform sampler2D heightMap;
+uniform float heightScale;
+out vec4 vertexColor; out vec3 Normal; out vec2 TexCoord; out vec3 WorldPos;
 void main(){ 
+  // displace y based on heightmap
+  float h = texture(heightMap, aTexCoord).r;
+  vec3 pos = aPos;
+  pos.y = h * heightScale;
   vertexColor = vec4(aColor,1.0); 
   Normal = aNormal; 
   TexCoord = aTexCoord;
-  gl_Position = projection * view * model * vec4(aPos,1.0); 
+  WorldPos = (model * vec4(pos,1.0)).xyz;
+  gl_Position = projection * view * vec4(pos,1.0); 
 }
 )GLSL";
 
 const char* simpleFragment = R"GLSL(#version 410 core
-in vec4 vertexColor; in vec3 Normal; in vec2 TexCoord; 
+in vec4 vertexColor; in vec3 Normal; in vec2 TexCoord; in vec3 WorldPos;
 out vec4 FragColor; 
 uniform vec3 objectColor;
 uniform sampler2D diffuse;
+uniform vec3 viewPos;
 void main(){
   vec3 n = normalize(Normal); 
   vec3 light = normalize(vec3(0.5,1.0,0.3)); 
@@ -74,7 +90,35 @@ void main(){
   vec4 texColor = texture(diffuse, TexCoord);
   vec3 col = mix(objectColor * vertexColor.rgb, texColor.rgb, 0.7); 
   vec3 color = (0.3 + 0.7*diff) * col; 
+  
+  // fog
+  float dist = length(WorldPos - viewPos);
+  float fogFactor = clamp(exp(-dist * 0.001), 0.0, 1.0);
+  vec3 fogColor = vec3(0.5, 0.7, 1.0); // sky color
+  color = mix(fogColor, color, fogFactor);
+  
   FragColor = vec4(color, 1.0); 
+}
+)GLSL";
+
+// background full-screen quad shader (stored in GPU memory and updated once)
+const char* bgVertex = R"GLSL(#version 330 core
+layout(location=0) in vec2 aPos;
+layout(location=1) in vec2 aTexCoords;
+out vec2 TexCoords;
+void main(){
+    TexCoords = aTexCoords;
+    gl_Position = vec4(aPos.xy, 0.0, 1.0);
+}
+)GLSL";
+
+const char* bgFragment = R"GLSL(#version 330 core
+in vec2 TexCoords;
+out vec4 FragColor;
+uniform sampler2D backgroundTexture;
+void main(){
+    // flip vertically to match image orientation from most loader outputs
+    FragColor = texture(backgroundTexture, vec2(TexCoords.x, 1.0 - TexCoords.y));
 }
 )GLSL";
 
@@ -288,6 +332,9 @@ int main()
     }
     glfwMakeContextCurrent(window);
 
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    glfwSetCursorPosCallback(window, mouse_callback);
+
     gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);
 
     glEnable(GL_DEPTH_TEST);
@@ -374,26 +421,69 @@ int main()
         std::cerr << "FATAL: fallback shader program failed to compile/link. Exiting.\n";
         return -1;
     }
+
+    // create background quad program
+    GLuint bgProgram = compileProgram(bgVertex, bgFragment);
+    if(bgProgram == 0){
+        std::cerr << "Warning: background shader program failed to compile/link. Background will be cleared with color.\n";
+    }
+
+    // setup fullscreen quad (NDC coords)
+    GLuint bgVAO = 0, bgVBO = 0;
+    float bgVertices[] = {
+        // positions   // texcoords
+        -1.0f, -1.0f,  0.0f, 0.0f,
+         1.0f, -1.0f,  1.0f, 0.0f,
+        -1.0f,  1.0f,  0.0f, 1.0f,
+         1.0f, -1.0f,  1.0f, 0.0f,
+         1.0f,  1.0f,  1.0f, 1.0f,
+        -1.0f,  1.0f,  0.0f, 1.0f
+    };
+    glGenVertexArrays(1, &bgVAO);
+    glGenBuffers(1, &bgVBO);
+    glBindVertexArray(bgVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, bgVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(bgVertices), bgVertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glBindVertexArray(0);
+
     // Force using fallback program to avoid file-based shader issues during debugging
     shader.ID = 0;
 
     // for heightmap terrain (not used in final scene but left here for reference/debugging)
-    HeightMapTerrain terrain("public/terrain1.png");
+    HeightMapTerrain terrain("public/terrain12.png");
     
     // load ground texture for terrain
-    GLuint groundTexture = loadTexture("public/stonyGrass.jpg");
+    GLuint groundTexture = loadTexture("public/stonyGrass1.jpg");
     if(groundTexture != 0) {
         terrain.setDiffuseTexture(groundTexture);
         std::cerr << "Ground texture loaded successfully\n";
     } else {
         std::cerr << "Warning: ground texture not loaded, using default colors\n";
     }
-    
+
+    // load background image
+    GLuint backgroundTexture = loadTexture("public/background.jpg");
+    if (backgroundTexture == 0) {
+        std::cerr << "Warning: background image not loaded; leaving default clear color.\n";
+    }
+
     // ensure diffuse texture sampler is bound
     glUseProgram(fallbackProgram);
     GLint diffuseLoc = glGetUniformLocation(fallbackProgram, "diffuse");
     if(diffuseLoc >= 0) glUniform1i(diffuseLoc, 0);
     glUseProgram(0);
+
+    // ensure background texture sampler is bound (if available)
+    if (bgProgram != 0 && backgroundTexture != 0) {
+        glUseProgram(bgProgram);
+        GLint bgLoc = glGetUniformLocation(bgProgram, "backgroundTexture");
+        if (bgLoc >= 0) glUniform1i(bgLoc, 0);
+        glUseProgram(0);
+    }
 
 
     float busStopX = 0.0f;
@@ -410,8 +500,21 @@ int main()
 
         processInput(window, deltaTime);
 
-        glClearColor(0.5,0.7,1.0,1.0);
-        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        // clear buffers first
+        glClearColor(0.5f, 0.7f, 1.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        // draw background first, then 3D content
+        if (bgProgram != 0 && backgroundTexture != 0) {
+            glDisable(GL_DEPTH_TEST);
+            glUseProgram(bgProgram);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, backgroundTexture);
+            glBindVertexArray(bgVAO);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            glBindVertexArray(0);
+            glEnable(GL_DEPTH_TEST);
+        }
 
         // choose program: prefer file-based Shader if linked successfully (ID != 0), else fallback
         GLuint prog = (shader.ID != 0) ? shader.ID : fallbackProgram;
@@ -436,11 +539,12 @@ int main()
             camera.lookAt = glm::vec3(busPosition, 0.0f, busZ);
         }
 
-        glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH/SCR_HEIGHT, 0.1f, 200.0f);
+        glm::mat4 projection = glm::perspective(glm::radians(fov), (float)SCR_WIDTH/SCR_HEIGHT, 0.1f, 1000.0f);
         glm::mat4 view = camera.createViewMatrix();
         GLint loc;
         loc = glGetUniformLocation(prog, "projection"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(projection));
         loc = glGetUniformLocation(prog, "view"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(view));
+        loc = glGetUniformLocation(prog, "viewPos"); if(loc>=0) glUniform3fv(loc,1,glm::value_ptr(camera.eye));
 
 
         // draw the terrain heightmap (not used in final scene but left here for reference/debugging)
@@ -448,6 +552,8 @@ int main()
             glm::mat4 model = glm::mat4(1.0f);
             GLint loc = glGetUniformLocation(prog, "model"); if(loc>=0) glUniformMatrix4fv(loc,1,GL_FALSE,glm::value_ptr(model));
             loc = glGetUniformLocation(prog, "objectColor"); if(loc>=0) glUniform3fv(loc,1,glm::value_ptr(glm::vec3(0.2f,0.8f,0.2f)));
+            loc = glGetUniformLocation(prog, "heightScale"); if(loc>=0) glUniform1f(loc, terrain.heightScale);
+            loc = glGetUniformLocation(prog, "heightMap"); if(loc>=0) glUniform1i(loc, 1); // texture unit 1
             terrain.draw();
         }
         // pass program into draw helpers by setting it active and letting drawCube use uniform locations
@@ -484,6 +590,38 @@ int main()
     }
 
     glfwTerminate();
+}
+
+// mouse callback for camera look
+void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+    if (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+    }
+
+    float xoffset = xpos - lastX;
+    float yoffset = lastY - ypos; // reversed
+    lastX = xpos;
+    lastY = ypos;
+
+    float sensitivity = 0.1f;
+    xoffset *= sensitivity;
+    yoffset *= sensitivity;
+
+    yaw += xoffset;
+    pitch += yoffset;
+
+    if (pitch > 89.0f) pitch = 89.0f;
+    if (pitch < -89.0f) pitch = -89.0f;
+
+    if (cameraMode == 4) {
+        glm::vec3 front;
+        front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+        front.y = sin(glm::radians(pitch));
+        front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+        camera.lookAt = camera.eye + glm::normalize(front);
+    }
 }
 
 void processInput(GLFWwindow* window, float dt)
@@ -559,4 +697,24 @@ void processInput(GLFWwindow* window, float dt)
     // FOV controls
     if(glfwGetKey(window, GLFW_KEY_KP_ADD) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_EQUAL) == GLFW_PRESS) fov = glm::max(20.0f, fov - 30.0f * dt);
     if(glfwGetKey(window, GLFW_KEY_KP_SUBTRACT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_MINUS) == GLFW_PRESS) fov = glm::min(90.0f, fov + 30.0f * dt);
+
+    // Reset to initial view
+    static bool rWasDown = false;
+    if(glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) {
+        if(!rWasDown) {
+            // Reset camera to initial position
+            camera.eye = glm::vec3(0, 50, 70);
+            camera.lookAt = glm::vec3(0, 20, 0);
+            cameraMode = 4;
+            busPosition = -15;
+            busZ = 1.0f;
+            yaw = -90.0f;
+            pitch = -45.0f;
+            fov = 60.0f;
+            std::cout << "Camera reset to initial position\n";
+        }
+        rWasDown = true;
+    } else {
+        rWasDown = false;
+    }
 }
